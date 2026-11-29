@@ -151,7 +151,6 @@ bool is_quit_key(fletui::KeyEvent key) {
     if key.code != fletui::KeyCode.Character {
         return false;
     }
-
     return key.codepoint == LOWERCASE_Q or
         key.codepoint == UPPERCASE_Q or
         (key.modifiers.control and key.codepoint == LOWERCASE_C);
