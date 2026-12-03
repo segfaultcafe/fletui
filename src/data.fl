@@ -9,12 +9,6 @@ export structure Size {
     u16 rows;
 };
 
-// Terminal is an acquired process terminal.
-export structure Terminal {
-    private *void handle;
-    private Decoder decoder;
-};
-
 // EventKind identifies which payload of an Event is active.
 export enum EventKind: u8 {
     default None,
@@ -74,21 +68,5 @@ export interface CommandContext {
     void requestQuit(&self) virtual;
 };
 
-// View describes the terminal output produced by an Application.
-export structure View {
-    private string contentValue;
-};
-
 // Command is an operation run by FletUI. A none Command is a no-op.
 export once func Command(&CommandContext ctx) => (error);
-
-// Application contains a program's state and core functions.
-export interface Application {
-    // update handles an event and optionally returns a Command.
-    (Command, error) update(&self, Event event) virtual;
-    // view returns the current UI and is rendered after every update.
-    (View, error) view(&const self) virtual;
-
-    // initialCommand returns an optional Command to run at startup.
-    Command initialCommand(&const self) default;
-};

@@ -1,5 +1,10 @@
 module fletui;
 
+// View describes the terminal output produced by an Application.
+export structure View {
+    private string contentValue;
+};
+
 View View::from(stringv content) {
     return build View {
         self.contentValue = content.string();

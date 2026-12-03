@@ -8,6 +8,12 @@ structure PollResult {
     bool resizeReady;
 };
 
+// Terminal is an acquired process terminal.
+export structure Terminal {
+    private *void handle;
+    private Decoder decoder;
+};
+
 // Acquires the process terminal, enables raw mode, and initializes its input
 // decoder. The returned Terminal owns the native handle until teardown.
 (Terminal, error) Terminal::open() {
