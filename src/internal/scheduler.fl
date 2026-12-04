@@ -1,0 +1,130 @@
+module fletui;
+under namespace root;
+
+@imports
+    :: lib::std::containers::collections as coll
+    :: lib::std::time::{clock, duration as stdtime, errors as time_errors};
+
+structure ScheduledEvent {
+    clock::Instant deadline;
+    u64 sequence;
+    Event event;
+};
+
+structure Scheduler {
+    private {
+        coll::Queue<Event> events;
+        coll::Array<ScheduledEvent> timers;
+        private u64 nextSequence;
+    }
+};
+
+Scheduler Scheduler::init() override {
+    return build Scheduler {
+        self.events = coll::Queue<Event>::init();
+        self.timers = coll::Array<ScheduledEvent>::init();
+        self.nextSequence = 0;
+    }; 
+}
+
+// Adds an event to the FIFO application-event queue
+error Scheduler::enqueue(&self, &const Event event) {
+    return self->events.enqueue(*event);
+}
+
+// Reports whether an application event is ready
+bool Scheduler::hasEvent(&const self) {
+    return !self->events.empty();
+}
+
+// Removes the oldest application event
+(Event, error) Scheduler::nextEvent(&self) {
+    return self->events.dequeue();
+}
+
+// Schedules an event relative to the current monotonic time
+error Scheduler::scheduleAfter(&self, stdtime::Duration delay, &const Event event) {
+    now := try clock::Instant::now();
+    deadline := try now.checkedAdd(delay);
+    return self->scheduleAt(deadline, event);
+}
+
+// Inserts a timer and orders timers by deadline and then insertion sequence
+error Scheduler::scheduleAt(&self, clock::Instant deadline, &const Event event) {
+    nextSeq, overflowed := self->nextSequence.overflow_add(1);
+    if overflowed {
+        return FletuiError.TimerOverflow;
+    }
+    
+    currNextSeq := self->nextSequence;
+    try self->timers.push(build ScheduledEvent {
+        self.deadline = deadline;
+        self.sequence = currNextSeq;
+        self.event = *event;
+    });
+
+    self->nextSequence = nextSeq;
+    self->timers.sortBy(scheduled_event_less);
+    return none;
+}
+
+error Scheduler::releaseDue(&self, clock::Instant now) {
+    while !self->timers.empty() {
+        error timingErr = none; 
+        {
+            // Scoped borrow
+            timers := self->timers.view();
+            _, timingErr = now.durationSince(timers[0].deadline);
+        }
+
+        if timingErr == time_errors::TimeError.NegativeResult {
+            return none;
+        }
+        if timingErr != none {
+            return timingErr;
+        }
+
+        scheduled := try self->timers.remove(0);
+    }
+
+    return none;
+}
+
+// Returns the duration until the earliest timer and whether a timer exists.
+// An already-expired timer produces a zero duration
+(stdtime::Duration, bool, error) Scheduler::nextTimerDelay(&const self, clock::Instant now) {
+    if self->timers.empty() {
+        return (none, false, none);
+    }
+
+    clock::Instant deadline;
+    {
+        // Scoped borrow
+        timers := self->timers.view();
+        deadline = timers[0].deadline;
+    }
+
+    remaining, timingErr := deadline.durationSince(now);
+    if timingErr == time_errors::TimeError.NegativeResult {
+        // this timer is already expired, so return a zero duration
+        return (stdtime::Duration::zero(), true, none);
+    }
+    if timingErr != none {
+        return (none, false, timingErr);
+    }
+
+    return (remaining, true, none);
+}
+
+bool scheduled_event_less(&const ScheduledEvent left, &const ScheduledEvent right) {
+    diff, err := right->deadline.durationSince(left->deadline);
+    if err != none {
+        return false;
+    }
+
+    if !diff.isZero() {
+        return true;
+    }
+
+    return left->sequence < right->sequence;
+}

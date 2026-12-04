@@ -9,6 +9,7 @@ export error FletuiError {
     ReadFailed,
     PollFailed,
     Unsupported,
+    TimerOverflow,
     Closed
 }
 
