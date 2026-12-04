@@ -7,9 +7,9 @@ toolkit with rendering, layouts, styling, and widgets.
 
 The current `0.1.0` development version provides the terminal foundation. It
 can open a POSIX terminal in raw mode, restore it automatically, query its
-dimensions, write complete byte sequences, and perform nonblocking reads. A
+dimensions, write complete byte sequences, and read buffered terminal events. A
 typed event model and ANSI keyboard decoder are implemented and tested
-internally, but they are not yet connected through a public `readEvent()` API.
+internally and exposed through the blocking `Terminal::readEvent()` API.
 
 ## Status
 
@@ -21,17 +21,16 @@ Implemented today:
 - deterministic raw-terminal acquisition and restoration;
 - terminal size queries;
 - complete writes with interrupted and partial-write handling;
-- poll-style, nonblocking byte reads;
+- buffered, blocking event reads;
 - typed key, modifier, resize, and terminal-size values; and
-- internal decoding for ASCII control keys, CSI and SS3 navigation keys,
-  alternate Home/End forms, and ANSI Shift/Alt/Control modifiers.
+- internal decoding for UTF-8, ASCII control keys, CSI and SS3 navigation
+  keys, alternate Home/End forms, and ANSI Shift/Alt/Control modifiers.
 
 Still ahead:
 
-- a buffered public `Terminal::readEvent()` API;
-- UTF-8 decoding and fragmented-input buffering;
-- resize-event delivery;
-- rendering, styles, layouts, and widgets; and
+- the public application runtime;
+- styles, layouts, and widgets;
+- broader terminal-protocol coverage; and
 - a non-POSIX terminal backend.
 
 ## Platform support
@@ -41,8 +40,8 @@ Unix file descriptors. Opening a terminal requires both standard input and
 standard output to be attached to a TTY. Windows support has not been
 implemented.
 
-Raw reads are nonblocking: a successful read of zero bytes means that no input
-is currently available, not that the terminal has reached end-of-file.
+`Terminal::readEvent()` blocks until it has decoded a complete key event or
+received a resize notification.
 
 ## Install
 
@@ -90,8 +89,7 @@ i32 main() {
         return 1;
     }
 
-    [64]u8 input = none;
-    _, readError := terminal.read(input[:]);
+    _, readError := terminal.readEvent();
     if readError != none {
         return 1;
     }
@@ -100,9 +98,7 @@ i32 main() {
 }
 ```
 
-The example performs one nonblocking read and exits immediately. Real
-applications will poll or wait around `read()` until the public event reader is
-available.
+The example waits for one decoded terminal event and then exits.
 
 ## Terminal API
 
@@ -112,8 +108,7 @@ The public terminal surface currently consists of:
 - `Terminal::isOpen()` — report whether a terminal handle is active;
 - `Terminal::size()` — return its column and row count;
 - `Terminal::writeAll()` — write an entire `stringv`; and
-- `Terminal::read()` — read the currently available bytes into a caller-owned
-  slice.
+- `Terminal::readEvent()` — wait for and decode the next terminal event.
 
 `Terminal` is a deterministic owner. Its teardown is idempotent, restores the
 saved terminal settings, and releases the native handle. A zero `Terminal` is
@@ -135,9 +130,9 @@ including modified navigation sequences such as Shift+Up, Alt+Right, and
 Control+Left. Malformed, incomplete, unknown, and oversized sequences are
 rejected without producing an event.
 
-This decoder is intentionally internal for now. Raw terminal reads can split
-an escape or UTF-8 sequence across calls, so exposing decoded events safely
-requires a persistent input buffer and an explicit incomplete-input state.
+The decoder remains internal. `TerminalSession` retains its buffer and parser
+state across native reads so fragmented escape and UTF-8 sequences can be
+completed safely.
 
 ## Errors
 
@@ -156,13 +151,20 @@ and output are interactive terminals.
 
 ```text
 src/
-├── event.fl              Typed event and key values
-├── terminal.fl           Safe terminal owner and public byte I/O
+├── application.fl        Application interface
+├── data.fl               Events, keys, commands, and shared values
+├── run.fl                Public application entry point
+├── terminal.fl           Public low-level terminal facade
+├── view.fl               Renderable application view
 └── internal/
-    ├── abi.fl            POSIX native implementation
-    ├── decoder.fl        ANSI keyboard decoding
+    ├── event_loop.fl     Runtime control and command context
+    ├── input/decoder.fl  Stateful terminal input decoder
+    ├── renderer.fl       Complete-frame rendering
+    ├── scheduler.fl      FIFO events and monotonic timers
+    ├── terminal_native.fl Native function declarations
+    ├── terminal_posix.fl POSIX native implementation
+    ├── terminal_session.fl Internal terminal owner
     ├── errors.fl         FletUI error values
-    ├── runtime.fl        Native function declarations
     └── utils.fl          Native-status translation
 ```
 
@@ -184,13 +186,14 @@ sequences. Tests do not require an interactive terminal.
 ## Roadmap
 
 - [x] Deterministic POSIX raw-terminal ownership
-- [x] Terminal size, complete writes, and nonblocking byte reads
+- [x] Terminal size, complete writes, and decoded event reads
 - [x] Typed event representation
 - [x] Tested ANSI keyboard decoder
-- [ ] Buffered `Terminal::readEvent()`
-- [ ] UTF-8 characters and fragmented escape sequences
-- [ ] Resize events
-- [ ] Retained or immediate rendering surface
+- [x] Buffered `Terminal::readEvent()`
+- [x] UTF-8 characters and fragmented escape sequences
+- [x] Resize events
+- [x] Complete-frame rendering surface
+- [ ] Elm/Bubble Tea-style application runtime
 - [ ] Styling, layout primitives, and reusable widgets
 - [ ] Additional terminal backends
 

@@ -330,10 +330,11 @@ src/
 ├── view.fl              Declarative terminal view
 ├── terminal.fl          Advanced low-level terminal API
 └── internal/
-    ├── runtime.fl       Native declarations
-    ├── abi_posix.fl     POSIX terminal backend
-    ├── decoder.fl       Stateful input decoder
-    ├── reactor.fl       Polling, timers, and resize wakeups
+    ├── terminal_native.fl Native declarations
+    ├── terminal_posix.fl POSIX terminal backend
+    ├── terminal_session.fl Terminal ownership and polling
+    ├── input/decoder.fl Stateful input decoder
+    ├── event_loop.fl    Polling and runtime control
     ├── scheduler.fl     Command and event queues
     └── renderer.fl      View reconciliation and output
 ```

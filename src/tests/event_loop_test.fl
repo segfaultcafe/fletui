@@ -1,0 +1,84 @@
+module fletui_test;
+under namespace root;
+
+@imports
+    :: root::fletui
+    :: lib::std::tests::asserts
+    :: lib::std::tests::testing;
+
+test event_loop_executes_empty_and_quit_commands(
+    &testing::UnitTest t
+) {
+    fletui::TerminalSession session = none;
+    eventLoop := fletui::EventLoop::init(session);
+
+    emptyError := eventLoop.executeCommand(none);
+
+    fletui::Command quitCommand =
+        once [](&fletui::CommandContext context) => (error) {
+            context->requestQuit();
+            return none;
+        };
+
+    quitError := eventLoop.executeCommand(quitCommand);
+
+    asserts::is_true(
+        t,
+        emptyError == none and quitError == none,
+        "empty and live commands execute successfully"
+    );
+
+    asserts::is_true(
+        t,
+        eventLoop.shouldQuit(),
+        "a command can request that the event loop quit"
+    );
+}
+
+test event_loop_delivers_emitted_events_in_fifo_order(
+    &testing::UnitTest t
+) {
+    fletui::TerminalSession session = none;
+    eventLoop := fletui::EventLoop::init(session);
+
+    first := build fletui::Event {
+        self.kind = fletui::EventKind.Resize;
+        self.size = build fletui::Size {
+            self.columns = 80;
+            self.rows = 24;
+        };
+    };
+    second := build fletui::Event {
+        self.kind = fletui::EventKind.Key;
+        self.key = build fletui::KeyEvent {
+            self.code = fletui::KeyCode.Escape;
+        };
+    };
+
+    firstEmitError := eventLoop.emit(first);
+    secondEmitError := eventLoop.emit(second);
+    deliveredFirst, firstReadError := eventLoop.nextEvent();
+    deliveredSecond, secondReadError := eventLoop.nextEvent();
+
+    asserts::is_true(
+        t,
+        firstEmitError == none and
+            secondEmitError == none and
+            firstReadError == none and
+            secondReadError == none,
+        "emitting and reading queued events succeeds"
+    );
+    asserts::is_true(
+        t,
+        deliveredFirst.kind == fletui::EventKind.Resize and
+            deliveredFirst.size.columns == 80 and
+            deliveredFirst.size.rows == 24,
+        "the first emitted event is delivered first"
+    );
+    asserts::is_true(
+        t,
+        deliveredSecond.kind == fletui::EventKind.Key and
+            deliveredSecond.key.code == fletui::KeyCode.Escape,
+        "the second emitted event is delivered second"
+    );
+}

@@ -30,7 +30,7 @@ const u8 TOP_LEFT = 27;
     return builder.toString();
 }
 
-error render(&const Terminal terminal, &const View view) {
+error render(&const TerminalSession session, &const View view) {
     frame := try render_frame(view);
-    return terminal->writeAll(frame.view());
+    return session->writeAll(frame.view());
 }

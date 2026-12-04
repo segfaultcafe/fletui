@@ -1,0 +1,97 @@
+module fletui;
+under namespace root;
+
+@imports
+    :: lib::std::time::{clock, duration as stdtime};
+
+// EventLoop owns the resources and mutable control state for one invocation of
+// run. Owning TerminalSession ensures terminal restoration when the loop leaves
+// scope through success or error.
+structure EventLoop << CommandContext {
+    private TerminalSession terminalSession;
+    private Scheduler scheduler;
+    private bool quitRequested;
+};
+
+// Consumes an acquired terminal and creates an empty event loop.
+EventLoop EventLoop::init(TerminalSession session) override {
+    return build EventLoop {
+        self.terminalSession = session;
+        self.scheduler = Scheduler::init();
+        self.quitRequested = false;
+    };
+}
+
+// Appends an event to the application FIFO. Emission never calls update
+// recursively.
+error EventLoop::emit(&self, Event event) override {
+    return self->scheduler.enqueue(event);
+}
+
+// Registers an event against a monotonic deadline without blocking.
+error EventLoop::emitAfter(&self, stdtime::Duration delay, Event event) override {
+    return self->scheduler.scheduleAfter(delay, event);
+}
+
+// Records a quit request. The application loop observes it at a lifecycle
+// boundary after rendering and command execution.
+void EventLoop::requestQuit(&self) override {
+    self->quitRequested = true;
+}
+
+// Reports whether a command has requested termination.
+bool EventLoop::shouldQuit(&const self) {
+    return self->quitRequested;
+}
+
+// Executes a command synchronously with this loop as its CommandContext.
+// The application lifecycle is responsible for calling this only after the
+// current view has been rendered.
+error EventLoop::executeCommand(&self, Command commandFunc) {
+    if commandFunc == none {
+        return none;
+    }
+
+    return commandFunc(self);
+}
+
+// Returns the current terminal dimensions.
+(Size, error) EventLoop::terminalSize(&const self) {
+    return self->terminalSession.size();
+}
+
+// Renders one complete application view.
+error EventLoop::present(&const self, &const View view) {
+    return render(&self->terminalSession, view);
+}
+
+// Returns the next application event.
+//
+// Queued events are delivered first. Expired timers are transferred into the
+// same FIFO. Only an empty scheduler causes the loop to block on terminal
+// input, resize notification, or the next timer deadline.
+(Event, error) EventLoop::nextEvent(&self) {
+    while true {
+        now := try clock::Instant::now();
+        try self->scheduler.releaseDue(now);
+
+        if self->scheduler.hasEvent() {
+            return self->scheduler.nextEvent();
+        }
+
+        timerDelay, hasTimer := try self->scheduler.nextTimerDelay(now);
+        i32 timeoutMs = WAIT_INDEFINITELY;
+        if hasTimer {
+            deadline := try now.checkedAdd(timerDelay);
+            timeoutMs = try milliseconds_until(deadline, now);
+        }
+
+        terminalEvent, ready := try self->terminalSession.waitEvent(timeoutMs);
+        if ready {
+            return (terminalEvent, none);
+        }
+
+        // After a timeout, loop so newly due timers are released into the
+        // event FIFO.
+    }
+}

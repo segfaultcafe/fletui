@@ -16,7 +16,6 @@ test zero_terminal_is_closed(&testing::UnitTest t) {
         terminal.isOpen(),
         "a zero Terminal is closed"
     );
-
 }
 
 test closed_terminal_rejects_size_queries(&testing::UnitTest t) {
@@ -68,30 +67,30 @@ test closed_terminal_rejects_event_reads(&testing::UnitTest t) {
     );
 }
 
-test closed_terminal_rejects_internal_input_operations(
+test closed_terminal_session_rejects_internal_input_operations(
     &testing::UnitTest t
 ) {
-    fletui::Terminal terminal = none;
+    fletui::TerminalSession session = none;
     [1]u8 input = none;
 
-    readiness, pollError := terminal.poll(0);
-    bytesRead, readError := terminal.read(input[:]);
+    readiness, pollError := session.poll(0);
+    bytesRead, readError := session.read(input[:]);
 
     asserts::is_false(
         t,
         readiness.inputReady,
-        "a closed Terminal has no readable input"
+        "a closed TerminalSession has no readable input"
     );
     asserts::is_false(
         t,
         readiness.resizeReady,
-        "a closed Terminal has no pending resize"
+        "a closed TerminalSession has no pending resize"
     );
     asserts::has_error_variant(
         t,
         pollError,
         fletui::FletuiError.Closed,
-        "a closed Terminal reports Closed from poll"
+        "a closed TerminalSession reports Closed from poll"
     );
 
     usize expectedBytesRead = 0;
@@ -99,38 +98,38 @@ test closed_terminal_rejects_internal_input_operations(
         t,
         &bytesRead,
         &expectedBytesRead,
-        "a closed Terminal reads no bytes"
+        "a closed TerminalSession reads no bytes"
     );
     asserts::has_error_variant(
         t,
         readError,
         fletui::FletuiError.Closed,
-        "a closed Terminal reports Closed from raw read"
+        "a closed TerminalSession reports Closed from raw read"
     );
 }
 
-test closed_terminal_rejects_timed_event_wait(
+test closed_terminal_session_rejects_timed_event_wait(
     &testing::UnitTest t
 ) {
-    fletui::Terminal terminal = none;
+    fletui::TerminalSession session = none;
 
-    event, ready, waitError := terminal.waitEvent(0);
+    event, ready, waitError := session.waitEvent(0);
 
     asserts::is_none(
         t,
         &event,
-        "a closed Terminal returns no timed event"
+        "a closed TerminalSession returns no timed event"
     );
     asserts::is_false(
         t,
         ready,
-        "a closed Terminal has no ready timed event"
+        "a closed TerminalSession has no ready timed event"
     );
     asserts::has_error_variant(
         t,
         waitError,
         fletui::FletuiError.Closed,
-        "a closed Terminal rejects timed waits"
+        "a closed TerminalSession rejects timed waits"
     );
 }
 
