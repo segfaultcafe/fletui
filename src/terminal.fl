@@ -1,5 +1,8 @@
 module fletui;
 
+@imports
+    :: lib::std::time::{clock, duration as stdtime, errors as stdtime_errors};
+
 const i32 ESCAPE_TIMEOUT_MS = 25;
 const i32 WAIT_INDEFINITELY = -1;
 
@@ -12,6 +15,7 @@ structure PollResult {
 export structure Terminal {
     private *void handle;
     private Decoder decoder;
+    private clock::Instant escapeDeadline;
 };
 
 // Acquires the process terminal, enables raw mode, and initializes its input
@@ -26,6 +30,7 @@ export structure Terminal {
     return (build Terminal {
         self.handle = handle;
         self.decoder = Decoder::init();
+        self.escapeDeadline = none;
     }, none);
 }
 
@@ -143,6 +148,109 @@ error Terminal::writeAll(&const self, stringv source) {
     }
 }
 
+private (Event, bool, error) Terminal::waitEvent(&self, i32 timeoutMs) {
+    try self->healthCheck();
+
+    if timeoutMs < WAIT_INDEFINITELY {
+        return (none, false, FletuiError.PollFailed);
+    }
+
+    clock::Instant callerDeadline;
+    if timeoutMs >= 0 {
+        start := try clock::Instant::now();
+        delay := stdtime::Duration::fromMilliseconds(timeoutMs.cast<u64>);
+        callerDeadline = try start.checkedAdd(delay);
+    }
+
+    [256]u8 input;
+
+    while true {
+        event, decodeErr := self->decoder.nextEvent();
+        if decodeErr == DecodeError.InvalidInput {
+            self->escapeDeadline = none;
+            proceed;
+        }
+        if decodeErr != none {
+            return (none, false, decodeErr);
+        }
+
+        if event != none {
+            self->escapeDeadline = none;
+            return (event, true, none);
+        }
+
+        now := try clock::Instant::now();
+        if self->decoder.hasPendingEscape() {
+        } also !self->escapeDeadline.isValid() {
+            escapeDelay := stdtime::Duration::fromMilliseconds(ESCAPE_TIMEOUT_MS.cast<u64>);
+            self->escapeDeadline = try now.checkedAdd(escapeDelay);
+        } else {
+            self->escapeDeadline = none;
+        }
+
+        i32 pollTimeout = WAIT_INDEFINITELY;
+        bool escapeExpired = false, callerExpired = false;
+        if self->escapeDeadline.isValid() {
+            escapeWait := try milliseconds_until(self->escapeDeadline, now);
+            escapeExpired = escapeWait == 0;
+            pollTimeout = escapeWait;
+        }
+
+        i32 callerWait; 
+        if callerDeadline.isValid() {
+            callerWait = try milliseconds_until(callerDeadline, now);
+            callerExpired = callerWait == 0;
+        } also pollTimeout == WAIT_INDEFINITELY or callerWait < pollTimeout {
+            pollTimeout = callerWait;
+        }
+
+        readiness := try self->poll(pollTimeout);
+        if readiness.resizeReady {
+            size := try self->size();
+            return (build Event {
+                self.kind = EventKind.Resize;
+                self.size = size;
+            }, true, none);
+        }
+
+        if readiness.inputReady {
+            bytesRead := try self->read(input[:]);
+            if bytesRead == 0 {
+                return (none, false, FletuiError.ReadFailed);
+            }
+
+            try self->decoder.feed(input[:bytesRead]);
+            proceed;
+        }
+
+        // The non-blocking poll above gives already-arived input a chance
+        // to complete an escape sequence before resolving it as Escape.
+        if escapeExpired {
+            event, flushErr := self->decoder.flushEscape();
+            self->escapeDeadline = none;
+            if flushErr == DecodeError.InvalidInput {
+                proceed;
+            }
+            if flushErr != none {
+                return (none, false, flushErr);
+            }
+           
+            if event != none {
+                return (event, true, none);
+            }
+
+            proceed;
+        }
+
+        if callerExpired {
+            return (none, false, none);
+        }
+
+        // A positive timeout elapsed. Recalculate against the absolute
+        // deadlines instead of repeatedly subtracting rounded durations.
+    }
+}
+
 // Waits until input, a resize notification, or timeoutMs elapses. A timeout
 // of -1 waits indefinitely; zero checks without blocking.
 private (PollResult, error) Terminal::poll(&const self, i32 timeoutMs) {
@@ -194,3 +302,38 @@ private error Terminal::healthCheck(&const self) {
     return none;
 }
 
+// TODO: move this once we find a proper home for it. It is used by both the scheduler and terminal modules.
+(i32, error) milliseconds_until(clock::Instant deadline, clock::Instant now) {
+    remaining, err := deadline.durationSince(now);
+    if err == stdtime_errors::TimeError.NegativeResult {
+        return (0, none);
+    }
+    if err != none {
+        return (none, err);
+    }
+
+    if remaining.isZero() {
+        return (0, none);
+    }
+
+    const u64 MAX_TIMEOUT_MS = 2147483647;
+    const u64 MAX_SECONDS = MAX_TIMEOUT_MS / 1000;
+    
+    if remaining.wholeSeconds() > MAX_SECONDS {
+        return (MAX_TIMEOUT_MS.cast<i32>, none);
+    }
+
+    u64 milliseconds = remaining.wholeSeconds() * 1000;
+    const u32 NANOSECONDS = remaining.subsecondNanoseconds();
+
+    milliseconds += NANOSECONDS.cast<u64> / 1000000;
+    if NANOSECONDS % 1000000 != 0 {
+        milliseconds++;
+    }
+
+    if milliseconds > MAX_TIMEOUT_MS {
+        milliseconds = MAX_TIMEOUT_MS;
+    }
+
+    return (milliseconds.cast<i32>, none);
+}
