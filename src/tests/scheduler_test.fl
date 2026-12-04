@@ -1,0 +1,130 @@
+module fletui_test;
+under namespace root;
+
+@imports
+    :: root::fletui
+    :: lib::std::tests::asserts
+    :: lib::std::tests::testing
+    :: lib::std::time::clock
+    :: lib::std::time::duration;
+
+fletui::Event scheduler_test_event(u32 codepoint) {
+    return build fletui::Event {
+        self.kind = fletui::EventKind.Key;
+        self.key = build fletui::KeyEvent {
+            self.code = fletui::KeyCode.Character;
+            self.codepoint = codepoint;
+        };
+    };
+}
+
+test scheduler_delivers_events_in_fifo_order(&testing::UnitTest t) {
+    scheduler := fletui::Scheduler::init();
+
+    firstError := scheduler.enqueue(scheduler_test_event(1));
+    secondError := scheduler.enqueue(scheduler_test_event(2));
+    thirdError := scheduler.enqueue(scheduler_test_event(3));
+
+    first, firstReadError := scheduler.nextEvent();
+    second, secondReadError := scheduler.nextEvent();
+    third, thirdReadError := scheduler.nextEvent();
+
+    asserts::is_true(
+        t,
+        firstError == none and
+            secondError == none and
+            thirdError == none,
+        "events are accepted"
+    );
+
+    asserts::is_true(
+        t,
+        firstReadError == none and first.key.codepoint == 1 and
+            secondReadError == none and second.key.codepoint == 2 and
+            thirdReadError == none and third.key.codepoint == 3,
+        "events are delivered in FIFO order"
+    );
+
+    asserts::is_false(
+        t,
+        scheduler.hasEvent(),
+        "reading every event empties the queue"
+    );
+}
+
+test scheduler_releases_timers_by_deadline_then_sequence(
+    &testing::UnitTest t
+) {
+    scheduler := fletui::Scheduler::init();
+
+    start, clockError := clock::Instant::now();
+    delay := duration::Duration::fromMilliseconds(50);
+    later, deadlineError := start.checkedAdd(delay);
+
+    asserts::is_true(
+        t,
+        clockError == none and deadlineError == none,
+        "timer test deadlines are available"
+    );
+
+    if clockError != none or deadlineError != none {
+        return;
+    }
+
+    laterError := scheduler.scheduleAt(
+        later,
+        scheduler_test_event(3)
+    );
+    firstError := scheduler.scheduleAt(
+        start,
+        scheduler_test_event(1)
+    );
+    secondError := scheduler.scheduleAt(
+        start,
+        scheduler_test_event(2)
+    );
+
+    releaseStartError := scheduler.releaseDue(start);
+    first, firstReadError := scheduler.nextEvent();
+    second, secondReadError := scheduler.nextEvent();
+
+    asserts::is_true(
+        t,
+        laterError == none and firstError == none and
+            secondError == none and releaseStartError == none,
+        "timers are scheduled and released"
+    );
+
+    asserts::is_true(
+        t,
+        firstReadError == none and first.key.codepoint == 1 and
+            secondReadError == none and second.key.codepoint == 2,
+        "equal deadlines preserve scheduling order"
+    );
+
+    asserts::is_false(
+        t,
+        scheduler.hasEvent(),
+        "a later timer is not released early"
+    );
+
+    remaining, hasTimer, delayError :=
+        scheduler.nextTimerDelay(start);
+
+    asserts::is_true(
+        t,
+        delayError == none and hasTimer and remaining == delay,
+        "the scheduler reports the next timer delay"
+    );
+
+    releaseLaterError := scheduler.releaseDue(later);
+    third, thirdReadError := scheduler.nextEvent();
+
+    asserts::is_true(
+        t,
+        releaseLaterError == none and
+            thirdReadError == none and
+            third.key.codepoint == 3,
+        "the later timer is released at its deadline"
+    );
+}

@@ -3,7 +3,7 @@ under namespace root;
 
 @imports
     :: lib::std::containers::collections as coll
-    :: lib::std::time::{clock, duration as stdtime, errors as time_errors};
+    :: lib::std::time::{clock, duration as stdtime, errors as stdtime_errors};
 
 structure ScheduledEvent {
     clock::Instant deadline;
@@ -28,8 +28,8 @@ Scheduler Scheduler::init() override {
 }
 
 // Adds an event to the FIFO application-event queue
-error Scheduler::enqueue(&self, &const Event event) {
-    return self->events.enqueue(*event);
+error Scheduler::enqueue(&self, Event event) {
+    return self->events.enqueue(event);
 }
 
 // Reports whether an application event is ready
@@ -43,14 +43,14 @@ bool Scheduler::hasEvent(&const self) {
 }
 
 // Schedules an event relative to the current monotonic time
-error Scheduler::scheduleAfter(&self, stdtime::Duration delay, &const Event event) {
+error Scheduler::scheduleAfter(&self, stdtime::Duration delay, Event event) {
     now := try clock::Instant::now();
     deadline := try now.checkedAdd(delay);
     return self->scheduleAt(deadline, event);
 }
 
 // Inserts a timer and orders timers by deadline and then insertion sequence
-error Scheduler::scheduleAt(&self, clock::Instant deadline, &const Event event) {
+error Scheduler::scheduleAt(&self, clock::Instant deadline, Event event) {
     nextSeq, overflowed := self->nextSequence.overflow_add(1);
     if overflowed {
         return FletuiError.TimerOverflow;
@@ -60,7 +60,7 @@ error Scheduler::scheduleAt(&self, clock::Instant deadline, &const Event event) 
     try self->timers.push(build ScheduledEvent {
         self.deadline = deadline;
         self.sequence = currNextSeq;
-        self.event = *event;
+        self.event = event;
     });
 
     self->nextSequence = nextSeq;
@@ -77,7 +77,7 @@ error Scheduler::releaseDue(&self, clock::Instant now) {
             _, timingErr = now.durationSince(timers[0].deadline);
         }
 
-        if timingErr == time_errors::TimeError.NegativeResult {
+        if timingErr == stdtime_errors::TimeError.NegativeResult {
             return none;
         }
         if timingErr != none {
@@ -85,6 +85,7 @@ error Scheduler::releaseDue(&self, clock::Instant now) {
         }
 
         scheduled := try self->timers.remove(0);
+        try self->events.enqueue(scheduled.event);
     }
 
     return none;
@@ -105,7 +106,7 @@ error Scheduler::releaseDue(&self, clock::Instant now) {
     }
 
     remaining, timingErr := deadline.durationSince(now);
-    if timingErr == time_errors::TimeError.NegativeResult {
+    if timingErr == stdtime_errors::TimeError.NegativeResult {
         // this timer is already expired, so return a zero duration
         return (stdtime::Duration::zero(), true, none);
     }
