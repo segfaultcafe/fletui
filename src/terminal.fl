@@ -91,60 +91,11 @@ error Terminal::writeAll(&const self, stringv source) {
 // Blocks until the next complete terminal event is available. Malformed input
 // is consumed and skipped, while incomplete input remains buffered.
 (Event, error) Terminal::readEvent(&self) {
-    try self->healthCheck();
-    [256]u8 input;
     while true {
-        event, decodeErr := self->decoder.nextEvent();
-        if decodeErr == DecodeError.InvalidInput {
-            proceed;
-        }
-
-        if decodeErr != none {
-            return (none, decodeErr);
-        }
-
-        if event != none {
+        event, ready := try self->waitEvent(WAIT_INDEFINITELY);
+        if ready {
             return (event, none);
         }
-
-        i32 timeoutMs = WAIT_INDEFINITELY;
-        if self->decoder.hasPendingEscape() {
-            timeoutMs = ESCAPE_TIMEOUT_MS;
-        }
-
-        readiness := try self->poll(timeoutMs);
-        if readiness.resizeReady {
-            size := try self->size();
-
-            return (build Event {
-                self.kind = EventKind.Resize;
-                self.size = size;
-            }, none);
-        }
-
-        if !readiness.inputReady {
-            event, flushErr := self->decoder.flushEscape();
-            if flushErr == DecodeError.InvalidInput {
-                proceed;
-            }
-
-            if flushErr != none {
-                return (none, flushErr);
-            }
-
-            if event != none {
-                return (event, none);
-            }
-
-            proceed;
-        }
-
-        bytesRead := try self->read(input[:]);
-        if bytesRead == 0 {
-            return (none, FletuiError.ReadFailed);
-        }
-
-        try self->decoder.feed(input[:bytesRead]);
     }
 }
 
@@ -163,7 +114,6 @@ private (Event, bool, error) Terminal::waitEvent(&self, i32 timeoutMs) {
     }
 
     [256]u8 input;
-
     while true {
         event, decodeErr := self->decoder.nextEvent();
         if decodeErr == DecodeError.InvalidInput {
