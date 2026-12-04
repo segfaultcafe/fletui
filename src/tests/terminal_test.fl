@@ -3,6 +3,8 @@ under namespace root;
 
 @imports
     :: root::fletui
+    :: lib::std::time::clock
+    :: lib::std::time::duration as stdtime
     :: lib::std::tests::asserts
     :: lib::std::tests::testing;
 
@@ -104,5 +106,105 @@ test closed_terminal_rejects_internal_input_operations(
         readError,
         fletui::FletuiError.Closed,
         "a closed Terminal reports Closed from raw read"
+    );
+}
+
+test closed_terminal_rejects_timed_event_wait(
+    &testing::UnitTest t
+) {
+    fletui::Terminal terminal = none;
+
+    event, ready, waitError := terminal.waitEvent(0);
+
+    asserts::is_none(
+        t,
+        &event,
+        "a closed Terminal returns no timed event"
+    );
+    asserts::is_false(
+        t,
+        ready,
+        "a closed Terminal has no ready timed event"
+    );
+    asserts::has_error_variant(
+        t,
+        waitError,
+        fletui::FletuiError.Closed,
+        "a closed Terminal rejects timed waits"
+    );
+}
+
+test deadline_conversion_rounds_up_without_exceeding_i32(
+    &testing::UnitTest t
+) {
+    start, startError := clock::Instant::now();
+    asserts::is_none(
+        t,
+        &startError,
+        "the monotonic clock is available"
+    );
+
+    if startError != none {
+        return;
+    }
+
+    oneNanosecond := stdtime::Duration::fromNanoseconds(1);
+    oneMillisecond := stdtime::Duration::fromMilliseconds(1);
+    oneMillisecondAndOneNanosecond :=
+        stdtime::Duration::fromNanoseconds(1000001);
+    veryLarge := stdtime::Duration::fromSeconds(2147484);
+
+    subMillisecondDeadline, subMillisecondError :=
+        start.checkedAdd(oneNanosecond);
+    exactDeadline, exactError :=
+        start.checkedAdd(oneMillisecond);
+    roundedDeadline, roundedError :=
+        start.checkedAdd(oneMillisecondAndOneNanosecond);
+    largeDeadline, largeError :=
+        start.checkedAdd(veryLarge);
+
+    subMillisecond, subMillisecondConversionError :=
+        fletui::milliseconds_until(subMillisecondDeadline, start);
+    exact, exactConversionError :=
+        fletui::milliseconds_until(exactDeadline, start);
+    rounded, roundedConversionError :=
+        fletui::milliseconds_until(roundedDeadline, start);
+    expired, expiredConversionError :=
+        fletui::milliseconds_until(start, exactDeadline);
+    capped, cappedConversionError :=
+        fletui::milliseconds_until(largeDeadline, start);
+
+    asserts::is_true(
+        t,
+        subMillisecondError == none and
+            exactError == none and
+            roundedError == none and
+            largeError == none and
+            subMillisecondConversionError == none and
+            exactConversionError == none and
+            roundedConversionError == none and
+            expiredConversionError == none and
+            cappedConversionError == none,
+        "deadline construction and conversion succeed"
+    );
+
+    asserts::is_true(
+        t,
+        subMillisecond == 1 and
+            exact == 1 and
+            rounded == 2,
+        "positive sub-millisecond remainders round upward"
+    );
+
+    asserts::is_true(
+        t,
+        expired == 0,
+        "expired deadlines produce an immediate timeout"
+    );
+
+    asserts::is_true(
+        t,
+        capped == i32.max_value,
+        "timeouts are capped at the native poll limit"
     );
 }
